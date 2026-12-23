@@ -265,6 +265,16 @@ npm run admin:create -- --email owner@yourdomain.in --name "Store Owner"
 - Lost password: `npm run admin:create -- --email owner@yourdomain.in --reset-password` (this signs the account out everywhere).
 - For non-interactive environments, set `ADMIN_PASSWORD` for a single run only. Never commit it.
 
+**Firebase staff login and "Forgot password?"** (optional, recommended). Staff can also sign in with a Firebase **Email/Password** account. Firebase then handles password resets by email, with no email service to set up.
+
+1. Firebase console → **Authentication → Sign-in method**: enable **Email/Password**.
+2. **Authentication → Users → Add user** with the *same email* as the staff account (for example `aarudhrasmartstore@gmail.com`). The staff account in the store still decides the role. A Firebase user without a matching active staff account is refused.
+3. The first time, the email must be verified. Sign in on `/admin/login`: Firebase emails a verification link. Open it and sign in again. Using **Forgot password?** and setting a new password from the emailed link also works.
+4. Add your live domain under **Authentication → Settings → Authorized domains**, so the email links can bring you back to `/admin/login`.
+5. Recommended: under **Authentication → Settings**, set a **password policy** (12+ characters, upper/lower case, number) and turn off **User actions → Enable create (sign-up)**. Firebase's own minimum is only 6 characters.
+
+On `/admin/login`, an email address is tried against Firebase first, then against the store password. A username always uses the store password. **Forgot password?** resets only the Firebase password. Reset emails come from `noreply@<project>.firebaseapp.com` and may land in Spam.
+
 **Roles:** Owner (everything, including staff accounts) › Administrator (refunds, overrides, cost prices, security settings, audit logs) › Store manager (products, inventory, coupons, cancellations, analytics) › Staff (process orders, view data). Every permission is enforced on the server.
 
 ## 12. Image storage

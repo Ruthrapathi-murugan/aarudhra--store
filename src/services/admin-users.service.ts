@@ -4,6 +4,7 @@ import { connectDB } from "@/lib/mongodb";
 import { AppError, badRequest, conflict, forbidden, notFound } from "@/lib/errors";
 import { hashPassword, verifyPassword } from "@/lib/security/crypto";
 import { enforceRateLimit } from "@/lib/security/rate-limit";
+import { verifyFirebaseStaffToken } from "@/lib/firebase-verify";
 import type { CurrentAdmin } from "@/lib/auth/admin-session";
 import { revokeAdminSessions } from "@/lib/auth/admin-session";
 import { assignableRoles, type StaffRole } from "@/lib/permissions";
@@ -52,6 +53,25 @@ export async function authenticateAdmin(login: string, password: string, ip: str
 
   await AdminUser.updateOne({ _id: admin._id }, { $set: { failedLoginCount: 0, lastLoginAt: new Date() }, $unset: { lockedUntil: 1 } });
   await audit({ id: String(admin._id), name: admin.name, role: admin.role as StaffRole, ip }, "admin.login", "admin", admin._id, {});
+  return admin;
+}
+
+/**
+ * Sign-in with the staff member's Firebase email/password account. Firebase checks the
+ * password (and handles "forgot password" emails); the store matches the verified email
+ * to an active staff account, which still decides the role.
+ */
+export async function authenticateAdminWithFirebase(idToken: string, ip: string) {
+  await connectDB();
+  await enforceRateLimit(`admin-login:ip:${ip}`, 20, 15 * 60, "Too many sign-in attempts. Please wait 15 minutes.");
+  const { email } = await verifyFirebaseStaffToken(idToken);
+
+  const admin = await AdminUser.findOne({ email, status: "active" });
+  if (!admin) throw forbidden(`${email} isn't linked to an active staff account.`);
+
+  // Firebase has its own brute-force protection; a good sign-in clears the store-password lockout.
+  await AdminUser.updateOne({ _id: admin._id }, { $set: { failedLoginCount: 0, lastLoginAt: new Date() }, $unset: { lockedUntil: 1 } });
+  await audit({ id: String(admin._id), name: admin.name, role: admin.role as StaffRole, ip }, "admin.login", "admin", admin._id, { method: "firebase" });
   return admin;
 }
 

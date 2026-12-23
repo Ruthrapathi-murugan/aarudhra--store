@@ -170,17 +170,23 @@ export function getLoginConfig() {
   return { google, phone, phoneViaFirebase: phone && env.SMS_PROVIDER === "firebase", firebase: getFirebaseClientConfig() };
 }
 
-/** Public Firebase web config for the login page, or null when Firebase is not used. */
+/** Public Firebase web config whenever the Firebase project is set (staff sign-in uses it too). */
+export function getFirebaseWebConfig() {
+  const env = getEnv();
+  if (!env.NEXT_PUBLIC_FIREBASE_API_KEY || !env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN || !env.NEXT_PUBLIC_FIREBASE_PROJECT_ID) return null;
+  return {
+    apiKey: env.NEXT_PUBLIC_FIREBASE_API_KEY,
+    authDomain: env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN,
+    projectId: env.NEXT_PUBLIC_FIREBASE_PROJECT_ID,
+    ...(env.NEXT_PUBLIC_FIREBASE_APP_ID ? { appId: env.NEXT_PUBLIC_FIREBASE_APP_ID } : {}),
+  };
+}
+
+/** Public Firebase web config for the customer login page, or null when Firebase is not used. */
 export function getFirebaseClientConfig() {
   const env = getEnv();
   const used = env.LOGIN_METHODS.includes("google") || env.SMS_PROVIDER === "firebase";
-  if (!used || !env.NEXT_PUBLIC_FIREBASE_PROJECT_ID) return null;
-  return {
-    apiKey: env.NEXT_PUBLIC_FIREBASE_API_KEY!,
-    authDomain: env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN!,
-    projectId: env.NEXT_PUBLIC_FIREBASE_PROJECT_ID!,
-    ...(env.NEXT_PUBLIC_FIREBASE_APP_ID ? { appId: env.NEXT_PUBLIC_FIREBASE_APP_ID } : {}),
-  };
+  return used ? getFirebaseWebConfig() : null;
 }
 
 export function isWhatsAppConfigured(): boolean {

@@ -47,6 +47,8 @@ export function HeroShowcase({
   const [index, setIndex] = React.useState(0);
   const [cycle, setCycle] = React.useState(0); // restarts the drift/progress animation on every change
   const [paused, setPaused] = React.useState(false);
+  const slideKey = `${index}-${cycle}`;
+  const [preloadKey, setPreloadKey] = React.useState<string | null>(null);
   const count = slides.length;
   const playing = !reduced && !paused && count > 1;
 
@@ -63,6 +65,12 @@ export function HeroShowcase({
     const t = setTimeout(() => go(index + 1), SLIDE_MS);
     return () => clearTimeout(t);
   }, [playing, index, cycle, go]);
+
+  React.useEffect(() => {
+    if (!playing) return;
+    const t = setTimeout(() => setPreloadKey(slideKey), SLIDE_MS - 1500);
+    return () => clearTimeout(t);
+  }, [playing, slideKey]);
 
   // Pause while the tab is hidden.
   React.useEffect(() => {
@@ -128,8 +136,8 @@ export function HeroShowcase({
             </motion.div>
           </motion.div>
         </AnimatePresence>
-        {/* Preload the next photo so the crossfade never waits on the network. */}
-        {count > 1 && <Image src={next.src} alt="" aria-hidden fill sizes="100vw" className="pointer-events-none object-cover opacity-0" />}
+        {/* Defer the next photo so it doesn't compete with the initial page load. */}
+        {count > 1 && preloadKey === slideKey && <Image src={next.src} alt="" aria-hidden fill sizes="100vw" className="pointer-events-none object-cover opacity-0" />}
       </motion.div>
 
       {/* Legibility gradients + vignette */}

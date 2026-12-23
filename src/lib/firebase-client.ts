@@ -98,6 +98,64 @@ export async function completeGoogleRedirect(config: FirebaseWebConfig): Promise
   return result ? tokenAndSignOut(config, result.user) : null;
 }
 
+/* ------------------------- Staff email/password sign-in ------------------------- */
+
+/** Link shown after the user finishes on Firebase's reset / verify page. */
+function backToAdminLogin() {
+  return { url: `${window.location.origin}/admin/login` };
+}
+
+/** Retries without the "continue" link if this domain isn't in Firebase's Authorized domains yet. */
+async function withContinueFallback(send: (settings?: { url: string }) => Promise<void>) {
+  try {
+    await send(backToAdminLogin());
+  } catch (err) {
+    const code = (err as { code?: string })?.code ?? "";
+    if (!["auth/unauthorized-continue-uri", "auth/invalid-continue-uri", "auth/missing-continue-uri"].includes(code)) throw err;
+    await send();
+  }
+}
+
+/**
+ * Signs in to the staff member's Firebase email/password account and returns its ID
+ * token. If the email isn't verified yet, Firebase emails a verification link instead.
+ */
+export async function signInStaffWithPassword(config: FirebaseWebConfig, email: string, password: string): Promise<{ idToken: string } | { unverified: true }> {
+  const auth = await getAuthInstance(config);
+  const { signInWithEmailAndPassword, sendEmailVerification } = await import("firebase/auth");
+  const cred = await signInWithEmailAndPassword(auth, email, password);
+  if (!cred.user.emailVerified) {
+    // Firebase throttles repeat emails; the user just gets the earlier link.
+    await withContinueFallback((s) => sendEmailVerification(cred.user, s)).catch(() => undefined);
+    await auth.signOut().catch(() => undefined);
+    return { unverified: true };
+  }
+  return { idToken: await tokenAndSignOut(config, cred.user) };
+}
+
+/** Firebase emails a link to its hosted page where the user picks a new password. */
+export async function sendStaffPasswordReset(config: FirebaseWebConfig, email: string) {
+  const auth = await getAuthInstance(config);
+  const { sendPasswordResetEmail } = await import("firebase/auth");
+  await withContinueFallback((s) => sendPasswordResetEmail(auth, email, s));
+}
+
+/** Friendly messages for the staff email/password flows. */
+export function staffFirebaseErrorMessage(err: unknown): string {
+  const code = (err as { code?: string })?.code ?? "";
+  const map: Record<string, string> = {
+    "auth/invalid-email": "Enter a valid email address.",
+    "auth/missing-email": "Enter your staff email.",
+    "auth/invalid-credential": "Incorrect email or password.",
+    "auth/wrong-password": "Incorrect email or password.",
+    "auth/user-not-found": "Incorrect email or password.",
+    "auth/user-disabled": "This staff login has been disabled in Firebase.",
+    "auth/operation-not-allowed": "Email/password sign-in is not enabled in Firebase (Authentication → Sign-in method).",
+    "auth/too-many-requests": "Too many attempts. Please wait a few minutes and try again.",
+  };
+  return map[code] ?? firebaseErrorMessage(err);
+}
+
 /** Maps Firebase error codes to friendly messages. */
 export function firebaseErrorMessage(err: unknown): string {
   const code = (err as { code?: string })?.code ?? "";

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { getCurrentAdmin } from "@/lib/auth/admin-session";
+import { getFirebaseWebConfig } from "@/lib/env";
 import { AdminLoginForm } from "@/components/admin/admin-login-form";
 import { LogoFull } from "@/components/layout/logo";
 
@@ -22,7 +23,7 @@ export default async function AdminLoginPage({ searchParams }: { searchParams: P
           <h1 className="mt-6 font-display text-2xl font-semibold">Store dashboard</h1>
           <p className="mt-1 text-sm text-muted-foreground">Aarudhra Smart Store staff sign in</p>
         </div>
-        <AdminLoginForm next={safeNext(next)} />
+        <AdminLoginForm next={safeNext(next)} firebase={getFirebaseWebConfig()} />
       </div>
     </div>
   );

@@ -5,7 +5,11 @@ import { setFirebaseKeysForTests } from "@/lib/firebase-verify";
 import { User } from "@/models/User";
 import { POST as firebaseRoute } from "@/app/api/auth/firebase/route";
 import { POST as otpRequestRoute } from "@/app/api/auth/otp/request/route";
-import { checkoutInput, makeProduct, noParams, request } from "./helpers";
+import { POST as staffFirebaseRoute } from "@/app/api/admin/auth/firebase/route";
+import { AdminUser } from "@/models/AdminUser";
+import { AdminSession } from "@/models/AdminSession";
+import { AuditLog } from "@/models/AuditLog";
+import { checkoutInput, makeAdmin, makeProduct, noParams, request } from "./helpers";
 import { createOrder } from "@/services/orders.service";
 import { getCustomerFromToken, createCustomerSession } from "@/lib/auth/session";
 
@@ -51,6 +55,9 @@ async function token(c: Claims = {}) {
     payload.email = c.email ?? "shopper@gmail.com";
     payload.email_verified = c.emailVerified ?? true;
     payload.name = c.name ?? "Priya Shopper";
+  } else if (c.provider === "password") {
+    payload.email = c.email ?? "owner@store.test";
+    payload.email_verified = c.emailVerified ?? true;
   } else if (c.phone !== null) payload.phone_number = c.phone ?? "+919876543210";
   return new SignJWT(payload)
     .setProtectedHeader({ alg: "RS256", kid: "test-kid" })
@@ -160,5 +167,76 @@ describe("Google sign-in", () => {
     expect(order.customerSnapshot?.phone).toBe("+919840012345");
     expect(order.customerSnapshot?.email).toBe("buyer@gmail.com");
     expect((await User.findById(user!._id).lean())?.contactPhone).toBe("+919840012345");
+  });
+});
+
+describe("Staff sign-in with a Firebase email/password account", () => {
+  const staffSignIn = async (idToken: string) => staffFirebaseRoute(request("/api/admin/auth/firebase", { body: { idToken } }), noParams);
+  const pw = (email: string, over: Claims = {}) => token({ provider: "password", email, sub: `fb-${email}`, ...over });
+
+  it("signs an active staff member in and starts an admin session", async () => {
+    const a = await makeAdmin("owner", "shop@store.test");
+    const res = await staffSignIn(await pw("shop@store.test"));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true, admin: { role: "owner" } });
+    expect(res.headers.get("set-cookie") ?? "").toMatch(/aas_admin=.*HttpOnly/i);
+    expect(await AdminSession.countDocuments({ adminId: a.id })).toBe(1);
+    expect((await AdminUser.findById(a.id).lean())?.lastLoginAt).toBeInstanceOf(Date);
+    expect(await AuditLog.countDocuments({ action: "admin.login", "sanitizedMetadata.method": "firebase" })).toBe(1);
+  });
+
+  it("matches the Firebase email case-insensitively", async () => {
+    await makeAdmin("owner", "shop2@store.test");
+    expect((await staffSignIn(await pw("Shop2@Store.Test"))).status).toBe(200);
+  });
+
+  it("clears a lockout left by failed store-password attempts", async () => {
+    const a = await makeAdmin("owner", "locked@store.test");
+    await AdminUser.updateOne({ _id: a.id }, { $set: { lockedUntil: new Date(Date.now() + 15 * 60_000), failedLoginCount: 3 } });
+    expect((await staffSignIn(await pw("locked@store.test"))).status).toBe(200);
+    const doc = await AdminUser.findById(a.id).lean();
+    expect(doc?.lockedUntil).toBeUndefined();
+    expect(doc?.failedLoginCount).toBe(0);
+  });
+
+  it("refuses Firebase accounts that aren't staff, without creating anything", async () => {
+    const res = await staffSignIn(await pw("stranger@gmail.com"));
+    expect(res.status).toBe(403);
+    expect(await AdminSession.countDocuments()).toBe(0);
+    expect(await User.countDocuments()).toBe(0);
+  });
+
+  it("refuses disabled staff accounts", async () => {
+    const a = await makeAdmin("staff", "gone@store.test");
+    await AdminUser.updateOne({ _id: a.id }, { $set: { status: "disabled" } });
+    expect((await staffSignIn(await pw("gone@store.test"))).status).toBe(403);
+    expect(await AdminSession.countDocuments()).toBe(0);
+  });
+
+  it("requires a verified email, so nobody can claim a staff email they don't own", async () => {
+    await makeAdmin("owner", "unverified@store.test");
+    const res = await staffSignIn(await pw("unverified@store.test", { emailVerified: false }));
+    expect(res.status).toBe(401);
+    expect((await res.json()).error.code).toBe("EMAIL_NOT_VERIFIED");
+    expect(await AdminSession.countDocuments()).toBe(0);
+  });
+
+  it("never accepts customer Google or phone sign-ins as staff", async () => {
+    await makeAdmin("owner", "shopper@gmail.com");
+    expect((await staffSignIn(await token({ provider: "google.com", email: "shopper@gmail.com" }))).status).toBe(401);
+    expect((await staffSignIn(await token()))).toHaveProperty("status", 401);
+    expect(await AdminSession.countDocuments()).toBe(0);
+  });
+
+  it("rejects stale or forged tokens", async () => {
+    await makeAdmin("owner", "fresh@store.test");
+    const old = Math.floor(Date.now() / 1000) - 11 * 60;
+    expect((await staffSignIn(await pw("fresh@store.test", { iat: old, authTime: old }))).status).toBe(401);
+    expect((await staffSignIn(await pw("fresh@store.test", { key: otherKey }))).status).toBe(401);
+    expect((await staffSignIn(await pw("fresh@store.test", { aud: "someone-else" }))).status).toBe(401);
+  });
+
+  it("keeps customer sign-in closed to email/password tokens", async () => {
+    expect((await signIn(await pw("shopper@store.test"))).status).toBe(401);
   });
 });
