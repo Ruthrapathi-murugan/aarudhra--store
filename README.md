@@ -265,15 +265,16 @@ npm run admin:create -- --email owner@yourdomain.in --name "Store Owner"
 - Lost password: `npm run admin:create -- --email owner@yourdomain.in --reset-password` (this signs the account out everywhere).
 - For non-interactive environments, set `ADMIN_PASSWORD` for a single run only. Never commit it.
 
-**Firebase staff login and "Forgot password?"** (optional, recommended). Staff can also sign in with a Firebase **Email/Password** account. Firebase then handles password resets by email, with no email service to set up.
+**Firebase staff login and admin password recovery.** Staff can sign in with a Firebase **Email/Password** account. The admin-only recovery page at `/admin/forgot-password` sends a one-time code using Resend, then updates both the MongoDB password hash and the matching Firebase Authentication password. Active staff accounts only receive a code; unknown or disabled addresses get the same generic confirmation.
 
 1. Firebase console → **Authentication → Sign-in method**: enable **Email/Password**.
 2. **Authentication → Users → Add user** with the *same email* as the staff account (for example `aarudhrasmartstore@gmail.com`). The staff account in the store still decides the role. A Firebase user without a matching active staff account is refused.
-3. The first time, the email must be verified. Sign in on `/admin/login`: Firebase emails a verification link. Open it and sign in again. Using **Forgot password?** and setting a new password from the emailed link also works.
-4. Under **Authentication → Templates → Password reset**, set the action URL to `https://<your-live-domain>/reset-password`. Add your live domain under **Authentication → Settings → Authorized domains**. The custom page validates the one-time code and lets staff choose a new password.
-5. Recommended: under **Authentication → Settings**, set a **password policy** (12+ characters, upper/lower case, number) and turn off **User actions → Enable create (sign-up)**. Firebase's own minimum is only 6 characters.
+3. The first time, the email must be verified. Sign in on `/admin/login`: Firebase emails a verification link. Open it and sign in again.
+4. Verify a sender domain in Resend, then set `RESEND_API_KEY` and `RESEND_FROM_EMAIL` in the deployment environment.
+5. Create a **new** Firebase service-account key for the same Firebase project and privately set `FIREBASE_ADMIN_CLIENT_EMAIL` and `FIREBASE_ADMIN_PRIVATE_KEY`. The project ID is read from `NEXT_PUBLIC_FIREBASE_PROJECT_ID`. Grant the account permission to manage Firebase Authentication users. Never commit or reuse an old key file.
+6. Add the live domain under Firebase **Authentication → Settings → Authorized domains**. Recommended: set a Firebase password policy (12+ characters, upper/lower case, number) and turn off **User actions → Enable create (sign-up)**.
 
-On `/admin/login`, an email address is tried against Firebase first, then against the store password. A username always uses the store password. **Forgot password?** sends a Firebase password-reset email only when the address belongs to an active staff account; unknown and disabled addresses receive the same confirmation without an email. Reset emails come from `noreply@<project>.firebaseapp.com` and may land in Spam. The password-reset template must use the `/reset-password` action URL for those emails to open the custom reset form.
+On `/admin/login`, an email address is tried against Firebase first, then against the store password. A username always uses the store password. **Forgot password?** links to the Resend OTP flow; codes expire after 10 minutes, allow five attempts, and are stored only as keyed hashes. A successful reset changes both password stores and revokes active admin sessions. The CLI `--reset-password` command still resets the MongoDB password only; use the recovery page to synchronize both Firebase and MongoDB.
 
 **Roles:** Owner (everything, including staff accounts) › Administrator (refunds, overrides, cost prices, security settings, audit logs) › Store manager (products, inventory, coupons, cancellations, analytics) › Staff (process orders, view data). Every permission is enforced on the server.
 

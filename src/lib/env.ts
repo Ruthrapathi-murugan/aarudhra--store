@@ -55,6 +55,11 @@ const schema = z
     NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN: optional,
     NEXT_PUBLIC_FIREBASE_PROJECT_ID: optional,
     NEXT_PUBLIC_FIREBASE_APP_ID: optional,
+    // Used only by server-side admin password recovery.
+    FIREBASE_ADMIN_CLIENT_EMAIL: optional,
+    FIREBASE_ADMIN_PRIVATE_KEY: optional,
+    RESEND_API_KEY: optional,
+    RESEND_FROM_EMAIL: optional,
 
     WHATSAPP_ACCESS_TOKEN: optional,
     WHATSAPP_PHONE_NUMBER_ID: optional,

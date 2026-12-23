@@ -11,6 +11,11 @@ Object.assign(process.env, {
   LOGIN_METHODS: "phone", // the OTP code path stays covered even though the store uses Google
   NEXT_PUBLIC_APP_URL: "https://store.test",
   NEXT_PUBLIC_FIREBASE_API_KEY: "test-firebase-api-key",
+  NEXT_PUBLIC_FIREBASE_PROJECT_ID: "test-firebase-project",
+  FIREBASE_ADMIN_CLIENT_EMAIL: "firebase-admin@store.test",
+  FIREBASE_ADMIN_PRIVATE_KEY: "test-private-key",
+  RESEND_API_KEY: "test-resend-api-key",
+  RESEND_FROM_EMAIL: "Aarudhra Store <no-reply@store.test>",
   WHATSAPP_ACCESS_TOKEN: "test-token",
   WHATSAPP_PHONE_NUMBER_ID: "1234567890",
   WHATSAPP_OWNER_NUMBER: "+919876500001",

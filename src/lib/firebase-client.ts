@@ -133,20 +133,6 @@ export async function signInStaffWithPassword(config: FirebaseWebConfig, email: 
   return { idToken: await tokenAndSignOut(config, cred.user) };
 }
 
-/** Checks a password-reset code without consuming it. */
-export async function verifyStaffPasswordResetCode(config: FirebaseWebConfig, code: string): Promise<string> {
-  const auth = await getAuthInstance(config);
-  const { verifyPasswordResetCode } = await import("firebase/auth");
-  return verifyPasswordResetCode(auth, code);
-}
-
-/** Consumes a valid reset code and saves the new password. */
-export async function confirmStaffPasswordReset(config: FirebaseWebConfig, code: string, password: string): Promise<void> {
-  const auth = await getAuthInstance(config);
-  const { confirmPasswordReset } = await import("firebase/auth");
-  await confirmPasswordReset(auth, code, password);
-}
-
 /** Friendly messages for the staff email/password flows. */
 export function staffFirebaseErrorMessage(err: unknown): string {
   const code = (err as { code?: string })?.code ?? "";
@@ -159,9 +145,6 @@ export function staffFirebaseErrorMessage(err: unknown): string {
     "auth/user-disabled": "This staff login has been disabled in Firebase.",
     "auth/operation-not-allowed": "Email/password sign-in is not enabled in Firebase (Authentication → Sign-in method).",
     "auth/too-many-requests": "Too many attempts. Please wait a few minutes and try again.",
-    "auth/expired-action-code": "This reset link has expired or was already used. Request a new reset email.",
-    "auth/invalid-action-code": "This reset link is invalid or was already used. Request a new reset email.",
-    "auth/weak-password": "Choose a stronger password and try again.",
     "auth/network-request-failed": "Network error. Check your connection and try again.",
   };
   return map[code] ?? firebaseErrorMessage(err);
