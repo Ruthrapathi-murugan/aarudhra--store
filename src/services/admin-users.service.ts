@@ -2,6 +2,8 @@ import "server-only";
 import { Types } from "mongoose";
 import { connectDB } from "@/lib/mongodb";
 import { AppError, badRequest, conflict, forbidden, notFound } from "@/lib/errors";
+import { getEnv } from "@/lib/env";
+import { logger } from "@/lib/logger";
 import { hashPassword, verifyPassword } from "@/lib/security/crypto";
 import { enforceRateLimit } from "@/lib/security/rate-limit";
 import { verifyFirebaseStaffToken } from "@/lib/firebase-verify";
@@ -73,6 +75,30 @@ export async function authenticateAdminWithFirebase(idToken: string, ip: string)
   await AdminUser.updateOne({ _id: admin._id }, { $set: { failedLoginCount: 0, lastLoginAt: new Date() }, $unset: { lockedUntil: 1 } });
   await audit({ id: String(admin._id), name: admin.name, role: admin.role as StaffRole, ip }, "admin.login", "admin", admin._id, { method: "firebase" });
   return admin;
+}
+
+/** Sends a Firebase reset email only for an active staff account. */
+export async function sendAdminPasswordReset(email: string) {
+  await connectDB();
+  const admin = await AdminUser.findOne({ email, status: "active" }).select("email").lean();
+  if (!admin) return;
+
+  const apiKey = getEnv().NEXT_PUBLIC_FIREBASE_API_KEY;
+  if (!apiKey) throw new AppError(503, "FIREBASE_NOT_CONFIGURED", "Password reset is not configured for this store.");
+
+  const endpoint = new URL("https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode");
+  endpoint.searchParams.set("key", apiKey);
+  const response = await fetch(endpoint, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ requestType: "PASSWORD_RESET", email: admin.email }),
+  });
+
+  if (!response.ok) {
+    const result = (await response.json()) as { error?: { message?: string } };
+    logger.error("Firebase admin password reset email failed", { providerCode: result.error?.message ?? "UNKNOWN" });
+    throw new AppError(502, "PASSWORD_RESET_SEND_FAILED", "We couldn't send the reset email. Please try again later.");
+  }
 }
 
 export async function listAdmins() {

@@ -4,7 +4,7 @@ import * as React from "react";
 import { useRouter } from "next/navigation";
 import { Lock, Mail } from "lucide-react";
 import { apiFetch, ApiError } from "@/lib/client-api";
-import { sendStaffPasswordReset, signInStaffWithPassword, staffFirebaseErrorMessage, type FirebaseWebConfig } from "@/lib/firebase-client";
+import { signInStaffWithPassword, staffFirebaseErrorMessage, type FirebaseWebConfig } from "@/lib/firebase-client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card } from "@/components/ui/display";
@@ -15,7 +15,7 @@ export function AdminLoginForm({ next, firebase }: { next: string; firebase: Fir
   const [login, setLogin] = React.useState("");
 
   if (view === "reset" && firebase) {
-    return <ResetPassword firebase={firebase} initialEmail={login.includes("@") ? login.trim() : ""} onBack={() => setView("login")} />;
+    return <ResetPassword initialEmail={login.includes("@") ? login.trim() : ""} onBack={() => setView("login")} />;
   }
   return <SignIn next={next} firebase={firebase} login={login} setLogin={setLogin} onForgot={() => setView("reset")} />;
 }
@@ -104,7 +104,7 @@ function SignIn({
   );
 }
 
-function ResetPassword({ firebase, initialEmail, onBack }: { firebase: FirebaseWebConfig; initialEmail: string; onBack: () => void }) {
+function ResetPassword({ initialEmail, onBack }: { initialEmail: string; onBack: () => void }) {
   const [email, setEmail] = React.useState(initialEmail);
   const [sentTo, setSentTo] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
@@ -116,7 +116,7 @@ function ResetPassword({ firebase, initialEmail, onBack }: { firebase: FirebaseW
     setLoading(true);
     try {
       const to = email.trim();
-      await sendStaffPasswordReset(firebase, to);
+      await apiFetch("/api/admin/auth/password-reset", { body: { email: to } });
       setSentTo(to);
     } catch (err) {
       setError(staffFirebaseErrorMessage(err));

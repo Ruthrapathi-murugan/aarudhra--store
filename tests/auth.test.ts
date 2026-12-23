@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { setOtpProviderForTests, SmsProviderError, type OtpProvider } from "@/lib/sms";
 import { requestOtp, verifyOtp } from "@/services/auth.service";
 import { OtpChallenge } from "@/models/OtpChallenge";
@@ -10,6 +10,7 @@ import { GET as meRoute } from "@/app/api/auth/me/route";
 import { POST as createProductRoute } from "@/app/api/admin/products/route";
 import { PATCH as settingsRoute } from "@/app/api/admin/settings/route";
 import { POST as adminLoginRoute } from "@/app/api/admin/auth/login/route";
+import { POST as adminPasswordResetRoute } from "@/app/api/admin/auth/password-reset/route";
 import { adminCookie, customerCookie, makeAdmin, makeCustomer, noParams, request } from "./helpers";
 
 /** Captures codes instead of sending SMS. */
@@ -167,6 +168,80 @@ describe("Admin authorization", () => {
   it("rejects admin APIs without a staff session", async () => {
     const res = await createProductRoute(request("/api/admin/products", { body: productBody }), noParams);
     expect(res.status).toBe(401);
+  });
+
+  describe("Admin password reset", () => {
+    it("sends Firebase reset emails only for active staff accounts", async () => {
+      const email = "owner@store.test";
+      await makeAdmin("owner", email);
+      const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+        new Response(JSON.stringify({ email }), { status: 200, headers: { "content-type": "application/json" } }),
+      );
+
+      try {
+        const response = await adminPasswordResetRoute(
+          request("/api/admin/auth/password-reset", { body: { email }, headers: { "x-forwarded-for": "203.0.113.11" } }),
+          noParams,
+        );
+
+        expect(response.status).toBe(200);
+        expect(await response.json()).toEqual({ ok: true });
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        const [url, options] = fetchMock.mock.calls[0]!;
+        expect(String(url)).toContain("accounts:sendOobCode");
+        expect(JSON.parse(String(options?.body))).toEqual({ requestType: "PASSWORD_RESET", email });
+      } finally {
+        fetchMock.mockRestore();
+      }
+    });
+
+    it("returns the same response without sending for unknown or disabled staff accounts", async () => {
+      const disabledEmail = "disabled@store.test";
+      const disabled = await makeAdmin("staff", disabledEmail);
+      await AdminUser.updateOne({ _id: disabled.id }, { $set: { status: "disabled" } });
+      const fetchMock = vi.spyOn(globalThis, "fetch");
+
+      try {
+        const unknown = await adminPasswordResetRoute(
+          request("/api/admin/auth/password-reset", { body: { email: "unknown@store.test" }, headers: { "x-forwarded-for": "203.0.113.12" } }),
+          noParams,
+        );
+        const disabledResponse = await adminPasswordResetRoute(
+          request("/api/admin/auth/password-reset", { body: { email: disabledEmail }, headers: { "x-forwarded-for": "203.0.113.13" } }),
+          noParams,
+        );
+
+        expect(unknown.status).toBe(200);
+        expect(disabledResponse.status).toBe(200);
+        expect(await unknown.json()).toEqual(await disabledResponse.json());
+        expect(fetchMock).not.toHaveBeenCalled();
+      } finally {
+        fetchMock.mockRestore();
+      }
+    });
+
+    it("reports Firebase delivery failures instead of showing a sent confirmation", async () => {
+      const email = "owner@store.test";
+      await makeAdmin("owner", email);
+      const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+        new Response(JSON.stringify({ error: { message: "OPERATION_NOT_ALLOWED" } }), {
+          status: 400,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+
+      try {
+        const response = await adminPasswordResetRoute(
+          request("/api/admin/auth/password-reset", { body: { email }, headers: { "x-forwarded-for": "203.0.113.14" } }),
+          noParams,
+        );
+
+        expect(response.status).toBe(502);
+        expect((await response.json()).error.code).toBe("PASSWORD_RESET_SEND_FAILED");
+      } finally {
+        fetchMock.mockRestore();
+      }
+    });
   });
 
   it("rejects customers calling admin APIs, even with a valid customer session", async () => {

@@ -100,7 +100,7 @@ export async function completeGoogleRedirect(config: FirebaseWebConfig): Promise
 
 /* ------------------------- Staff email/password sign-in ------------------------- */
 
-/** Link shown after the user finishes on Firebase's reset / verify page. */
+/** Link shown after the user finishes on Firebase's email verification page. */
 function backToAdminLogin() {
   return { url: `${window.location.origin}/admin/login` };
 }
@@ -131,13 +131,6 @@ export async function signInStaffWithPassword(config: FirebaseWebConfig, email: 
     return { unverified: true };
   }
   return { idToken: await tokenAndSignOut(config, cred.user) };
-}
-
-/** Firebase emails a link to the store's password-reset page. */
-export async function sendStaffPasswordReset(config: FirebaseWebConfig, email: string) {
-  const auth = await getAuthInstance(config);
-  const { sendPasswordResetEmail } = await import("firebase/auth");
-  await withContinueFallback((s) => sendPasswordResetEmail(auth, email, s));
 }
 
 /** Checks a password-reset code without consuming it. */
