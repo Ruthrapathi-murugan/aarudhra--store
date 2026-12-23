@@ -10,8 +10,8 @@ const POLICIES = {
   returns: { title: "Returns & cancellations" },
 } as const;
 
-// Pre-built and served from cache; rebuilt on any catalogue/settings change (see lib/cache.ts).
-export const revalidate = 3600;
+// Render at request time; Netlify builds should not require Atlas network access.
+export const dynamic = "force-dynamic";
 
 export function generateStaticParams() {
   return Object.keys(POLICIES).map((policy) => ({ policy }));

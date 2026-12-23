@@ -7,8 +7,8 @@ import { Breadcrumbs } from "@/components/layout/breadcrumbs";
 import { DynamicIcon } from "@/components/storefront/icons";
 import { EmptyState } from "@/components/ui/display";
 
-// Pre-built and served from cache; rebuilt on any catalogue/settings change (see lib/cache.ts).
-export const revalidate = 300;
+// Render at request time; Netlify builds should not require Atlas network access.
+export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: "Shop by category",

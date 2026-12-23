@@ -7,8 +7,8 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/display";
 import { Breadcrumbs } from "@/components/layout/breadcrumbs";
 
-// Pre-built and served from cache; rebuilt on any catalogue/settings change (see lib/cache.ts).
-export const revalidate = 3600;
+// Render at request time; Netlify builds should not require Atlas network access.
+export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: "Contact & store location",

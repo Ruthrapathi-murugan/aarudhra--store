@@ -15,8 +15,8 @@ import { StoreGallery } from "@/components/storefront/store-gallery";
 import { BrandMarquee } from "@/components/storefront/brand-marquee";
 import { STOREFRONT_PHOTO } from "@/components/storefront/store-photos";
 
-// Pre-built and served from cache; rebuilt on any catalogue/settings change (see lib/cache.ts).
-export const revalidate = 300;
+// Render at request time; Netlify builds should not require Atlas network access.
+export const dynamic = "force-dynamic";
 
 const BANNER_TONES = {
   green: "bg-primary text-primary-foreground",
