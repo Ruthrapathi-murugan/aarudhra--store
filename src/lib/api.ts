@@ -74,6 +74,13 @@ export function errorResponse(err: unknown, routePath?: string) {
       { status: 503 },
     );
   }
+  if (err instanceof Error && (err.name === "MongooseServerSelectionError" || /Mongo.*(ServerSelection|timeout|connection)/i.test(err.message))) {
+    logger.error("Database unavailable", { ...(routePath ? { route: routePath } : {}) });
+    return NextResponse.json(
+      { error: { code: "DATABASE_UNAVAILABLE", message: "The database is temporarily unavailable. Please try again." } },
+      { status: 503 },
+    );
+  }
   const mongoErr = err as { code?: number; keyValue?: Record<string, unknown> };
   if (mongoErr?.code === 11000) {
     const field = Object.keys(mongoErr.keyValue ?? {})[0] ?? "value";
