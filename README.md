@@ -35,7 +35,7 @@ E-commerce storefront and admin dashboard for **Aarudhra Smart Store**: statione
 
 ## 1. Prerequisites
 
-- Node.js **20.11 or newer** (22 LTS recommended)
+- Node.js **22.12 or newer** (required by the Firebase Admin dependency chain)
 - A MongoDB Atlas account (the free M0 tier works for testing)
 - An SMS provider account for OTP (MSG91, Fast2SMS or Twilio)
 - A Meta Business account with WhatsApp Business Platform access
@@ -272,6 +272,7 @@ npm run admin:create -- --email owner@yourdomain.in --name "Store Owner"
 3. The first time, the email must be verified. Sign in on `/admin/login`: Firebase emails a verification link. Open it and sign in again.
 4. Create a **new** Firebase service-account key for the same Firebase project and privately set `FIREBASE_ADMIN_CLIENT_EMAIL` and `FIREBASE_ADMIN_PRIVATE_KEY`. The project ID is read from `NEXT_PUBLIC_FIREBASE_PROJECT_ID`. Grant the account permission to manage Firebase Authentication users. Never commit or reuse an old key file.
 5. Add the live domain under Firebase **Authentication → Settings → Authorized domains**. Recommended: set a Firebase password policy (12+ characters, upper/lower case, number) and turn off **User actions → Enable create (sign-up)**.
+6. Under **Authentication → Templates → Password reset**, set the custom action URL to `https://<your-live-domain>/admin/reset-password`. The app verifies and consumes the action code, and only expired/invalid Firebase codes are reported as expired links.
 
 On `/admin/login`, an email address uses Firebase Email/Password when the Firebase web config is present; a failed Firebase sign-in is not retried against the store password. A username uses the store password. **Forgot password?** sends Firebase's reset email and displays the same confirmation whether or not the email is registered. The Firebase reset changes the Firebase password; the username/store-password credential is separate. A signed-in owner can change both passwords from **Admin → Admin users**, and the CLI `--reset-password` command still resets only the MongoDB password.
 

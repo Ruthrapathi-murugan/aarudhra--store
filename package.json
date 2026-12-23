@@ -4,7 +4,7 @@
   "private": true,
   "description": "Aarudhra Smart Store — e-commerce storefront and admin dashboard (Next.js + MongoDB Atlas)",
   "engines": {
-    "node": ">=20.11"
+    "node": ">=22.12.0"
   },
   "scripts": {
     "dev": "next dev --turbopack",

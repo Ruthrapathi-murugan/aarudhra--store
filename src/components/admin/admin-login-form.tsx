@@ -103,7 +103,12 @@ function SignIn({
       setNotice("If this email is registered, a reset link has been sent.");
     } catch (err) {
       const code = (err as { code?: unknown })?.code;
-      console.error("Firebase admin password reset failed", { code: typeof code === "string" ? code : "UNKNOWN" });
+      const message = err instanceof Error ? err.message : String(err);
+      console.error(
+        "Firebase admin password reset request failed",
+        `code=${typeof code === "string" ? code : "UNKNOWN"}`,
+        `message=${message}`,
+      );
       if (code === "auth/user-not-found") {
         setNotice("If this email is registered, a reset link has been sent.");
       } else {

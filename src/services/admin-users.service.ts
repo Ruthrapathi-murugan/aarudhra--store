@@ -6,7 +6,7 @@ import { logger } from "@/lib/logger";
 import { hashPassword, verifyPassword } from "@/lib/security/crypto";
 import { enforceRateLimit } from "@/lib/security/rate-limit";
 import { verifyFirebaseStaffToken } from "@/lib/firebase-verify";
-import { getFirebaseAdminAuth } from "@/lib/firebase-admin";
+import type { FirebaseAdminAuth } from "@/lib/firebase-admin";
 import type { CurrentAdmin } from "@/lib/auth/admin-session";
 import { revokeAdminSessions } from "@/lib/auth/admin-session";
 import { assignableRoles, type StaffRole } from "@/lib/permissions";
@@ -123,12 +123,13 @@ export async function updateAdminUser(
     }
   }
   const changes: Record<string, unknown> = {};
-  let firebaseAuth: ReturnType<typeof getFirebaseAdminAuth> | undefined;
+  let firebaseAuth: FirebaseAdminAuth | undefined;
   let firebaseUid: string | undefined;
   if (input.role) target.role = changes.role = input.role;
   if (input.status) target.status = changes.status = input.status;
   if (input.password) {
     const passwordHash = await hashPassword(input.password);
+    const { getFirebaseAdminAuth } = await import("@/lib/firebase-admin");
     firebaseAuth = getFirebaseAdminAuth();
     let firebaseUser: Awaited<ReturnType<typeof firebaseAuth.getUserByEmail>>;
     try {

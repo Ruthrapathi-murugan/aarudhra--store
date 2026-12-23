@@ -137,7 +137,40 @@ export async function signInStaffWithPassword(config: FirebaseWebConfig, email: 
 export async function sendStaffPasswordResetEmail(config: FirebaseWebConfig, email: string): Promise<void> {
   const auth = await getAuthInstance(config);
   const { sendPasswordResetEmail } = await import("firebase/auth");
-  await sendPasswordResetEmail(auth, email);
+  await sendPasswordResetEmail(auth, email, {
+    url: new URL("/admin/login", window.location.origin).toString(),
+  });
+}
+
+/** Validates a reset code and returns the Firebase account email without consuming the code. */
+export async function verifyStaffPasswordResetCode(config: FirebaseWebConfig, code: string): Promise<string> {
+  const auth = await getAuthInstance(config);
+  const { verifyPasswordResetCode } = await import("firebase/auth");
+  return verifyPasswordResetCode(auth, code);
+}
+
+/** Completes the Firebase password reset for a previously verified reset code. */
+export async function confirmStaffPasswordReset(config: FirebaseWebConfig, code: string, password: string): Promise<void> {
+  const auth = await getAuthInstance(config);
+  const { confirmPasswordReset } = await import("firebase/auth");
+  await confirmPasswordReset(auth, code, password);
+}
+
+/** Gives reset-code failures distinct messages instead of treating every failure as expiry. */
+export function staffPasswordResetErrorMessage(err: unknown): string {
+  const code = (err as { code?: string })?.code ?? "";
+  const map: Record<string, string> = {
+    "auth/expired-action-code": "This reset link has expired. Request a new reset email.",
+    "auth/invalid-action-code": "This reset link is invalid or has already been used. Request a new reset email.",
+    "auth/weak-password": "Choose a stronger password.",
+    "auth/user-disabled": "This staff account has been disabled in Firebase.",
+    "auth/user-not-found": "This reset link is no longer valid. Request a new reset email.",
+    "auth/network-request-failed": "Network error. Check your connection and try again.",
+    "auth/too-many-requests": "Too many attempts. Please wait a few minutes and try again.",
+    "auth/invalid-api-key": "Firebase reset is misconfigured. Check the Firebase web API key.",
+    "auth/app-not-authorized": "This app is not authorized for Firebase reset. Check the Firebase project settings.",
+  };
+  return map[code] ?? "We couldn't complete this password reset. Please try again or request a new reset email.";
 }
 
 /** Friendly messages for the staff email/password flows. */
@@ -157,6 +190,8 @@ export function staffFirebaseErrorMessage(err: unknown): string {
     "auth/app-not-authorized": "This app is not authorized for Firebase sign-in. Check the Firebase project settings.",
     "auth/unauthorized-domain": "This website address is not authorised for sign-in yet (add it in Firebase → Authentication → Authorized domains).",
     "auth/configuration-not-found": "Email/password sign-in is not configured for this Firebase project.",
+    "auth/unauthorized-continue-uri": "The reset return URL is not authorized in Firebase Authentication settings.",
+    "auth/invalid-continue-uri": "The reset return URL is invalid. Check the deployed site URL.",
   };
   return map[code] ?? firebaseErrorMessage(err);
 }
