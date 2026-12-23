@@ -171,7 +171,7 @@ describe("Google sign-in", () => {
 });
 
 describe("Staff sign-in with a Firebase email/password account", () => {
-  const staffSignIn = async (idToken: string) => staffFirebaseRoute(request("/api/admin/auth/firebase", { body: { idToken } }), noParams);
+  const staffSignIn = async (idToken: string) => staffFirebaseRoute(request("/api/admin/auth/firebase", { body: { idToken } }));
   const pw = (email: string, over: Claims = {}) => token({ provider: "password", email, sub: `fb-${email}`, ...over });
 
   it("signs an active staff member in and starts an admin session", async () => {

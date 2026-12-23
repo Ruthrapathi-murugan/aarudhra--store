@@ -13,6 +13,7 @@ import { GET as meRoute } from "@/app/api/auth/me/route";
 import { POST as createProductRoute } from "@/app/api/admin/products/route";
 import { PATCH as settingsRoute } from "@/app/api/admin/settings/route";
 import { POST as adminLoginRoute } from "@/app/api/admin/auth/login/route";
+import { POST as adminLogoutRoute } from "@/app/api/admin/auth/logout/route";
 import { PATCH as adminUpdateRoute } from "@/app/api/admin/admins/[id]/route";
 import { adminCookie, customerCookie, makeAdmin, makeCustomer, noParams, request, withId } from "./helpers";
 
@@ -313,6 +314,22 @@ describe("Admin authorization", () => {
     const r = await adminLoginRoute(request("/api/admin/auth/login", { body: { email: "boss@store.test", password: "Correct-Horse-9-Battery" } }), noParams);
     expect(r.status).toBe(200);
     expect((r.headers.get("set-cookie") ?? "").toLowerCase()).toContain("httponly");
+  });
+
+  it("logs out an admin and invalidates the protected session", async () => {
+    const admin = await makeAdmin("owner");
+    const cookie = await adminCookie(admin.id);
+    const logout = await adminLogoutRoute(request("/api/admin/auth/logout", { method: "POST", cookie }), noParams);
+
+    expect(logout.status).toBe(200);
+    expect(logout.headers.get("set-cookie") ?? "").toMatch(/Max-Age=0/i);
+    expect(await AdminSession.countDocuments({ adminId: admin.id })).toBe(0);
+
+    const protectedResponse = await createProductRoute(
+      request("/api/admin/products", { body: productBody, cookie }),
+      noParams,
+    );
+    expect(protectedResponse.status).toBe(401);
   });
 
   it("lets staff sign in with their username (case-insensitive) as well as their email", async () => {

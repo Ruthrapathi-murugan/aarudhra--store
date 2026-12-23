@@ -12,7 +12,7 @@ export type FirebaseWebConfig = { apiKey: string; authDomain: string; projectId:
  */
 async function getAuthInstance(config: FirebaseWebConfig) {
   const [{ initializeApp, getApps }, { getAuth }] = await Promise.all([import("firebase/app"), import("firebase/auth")]);
-  const app = getApps()[0] ?? initializeApp(config);
+  const app = getApps().find((candidate) => candidate.name === "admin-auth") ?? initializeApp(config, "admin-auth");
   const auth = getAuth(app);
   auth.languageCode = "en";
   return auth;
@@ -133,6 +133,13 @@ export async function signInStaffWithPassword(config: FirebaseWebConfig, email: 
   return { idToken: await tokenAndSignOut(config, cred.user) };
 }
 
+/** Requests a Firebase password-reset email for an admin login email. */
+export async function sendStaffPasswordResetEmail(config: FirebaseWebConfig, email: string): Promise<void> {
+  const auth = await getAuthInstance(config);
+  const { sendPasswordResetEmail } = await import("firebase/auth");
+  await sendPasswordResetEmail(auth, email);
+}
+
 /** Friendly messages for the staff email/password flows. */
 export function staffFirebaseErrorMessage(err: unknown): string {
   const code = (err as { code?: string })?.code ?? "";
@@ -146,6 +153,10 @@ export function staffFirebaseErrorMessage(err: unknown): string {
     "auth/operation-not-allowed": "Email/password sign-in is not enabled in Firebase (Authentication → Sign-in method).",
     "auth/too-many-requests": "Too many attempts. Please wait a few minutes and try again.",
     "auth/network-request-failed": "Network error. Check your connection and try again.",
+    "auth/invalid-api-key": "Firebase sign-in is misconfigured. Check the Firebase web API key.",
+    "auth/app-not-authorized": "This app is not authorized for Firebase sign-in. Check the Firebase project settings.",
+    "auth/unauthorized-domain": "This website address is not authorised for sign-in yet (add it in Firebase → Authentication → Authorized domains).",
+    "auth/configuration-not-found": "Email/password sign-in is not configured for this Firebase project.",
   };
   return map[code] ?? firebaseErrorMessage(err);
 }

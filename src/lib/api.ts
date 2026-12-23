@@ -51,7 +51,7 @@ export function parseQuery<Out, In = Out>(req: NextRequest, schema: ZodType<Out,
   return parsed.data;
 }
 
-export function errorResponse(err: unknown) {
+export function errorResponse(err: unknown, routePath?: string) {
   if (err instanceof AppError) {
     const headers: Record<string, string> = {};
     const retry = err.details?.retryAfterSeconds;
@@ -82,7 +82,22 @@ export function errorResponse(err: unknown) {
       { status: 409 },
     );
   }
-  logger.error("Unhandled API error", { error: err instanceof Error ? { name: err.name, message: err.message, stack: err.stack } : String(err) });
+  const serverError =
+    err instanceof Error
+      ? {
+          name: err.name,
+          message: err.message,
+          stack: err.stack,
+          ...(typeof (err as Error & { code?: unknown }).code === "string" ||
+          typeof (err as Error & { code?: unknown }).code === "number"
+            ? { errorCode: String((err as Error & { code: string | number }).code) }
+            : {}),
+        }
+      : String(err);
+  logger.error("Unhandled API error", {
+    ...(routePath ? { route: routePath } : {}),
+    error: serverError,
+  });
   return NextResponse.json(
     { error: { code: "INTERNAL_ERROR", message: "Something went wrong. Please try again." } },
     { status: 500 },
@@ -106,7 +121,7 @@ export function route<P = Record<string, string>>(
     try {
       return await fn(req, ctx);
     } catch (err) {
-      return errorResponse(err);
+      return errorResponse(err, req.nextUrl.pathname);
     }
   };
 }

@@ -4,7 +4,7 @@ import * as React from "react";
 import { useRouter } from "next/navigation";
 import { Lock } from "lucide-react";
 import { apiFetch, ApiError } from "@/lib/client-api";
-import { signInStaffWithPassword, staffFirebaseErrorMessage, type FirebaseWebConfig } from "@/lib/firebase-client";
+import { sendStaffPasswordResetEmail, signInStaffWithPassword, staffFirebaseErrorMessage, type FirebaseWebConfig } from "@/lib/firebase-client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card } from "@/components/ui/display";
@@ -31,6 +31,7 @@ function SignIn({
   const [error, setError] = React.useState<string | null>(null);
   const [notice, setNotice] = React.useState<string | null>(null);
   const [loading, setLoading] = React.useState(false);
+  const [resetting, setResetting] = React.useState(false);
 
   function finish() {
     router.replace(next);
@@ -44,7 +45,6 @@ function SignIn({
     setLoading(true);
     try {
       const email = login.trim();
-      let firebaseError: unknown = null;
       if (firebase && email.includes("@")) {
         try {
           const result = await signInStaffWithPassword(firebase, email, password);
@@ -56,22 +56,61 @@ function SignIn({
           await apiFetch("/api/admin/auth/firebase", { body: { idToken: result.idToken } });
           return finish();
         } catch (err) {
-          if (err instanceof ApiError) throw err; // Firebase accepted the password, but the store refused it
-          firebaseError = err; // not a Firebase login (or Firebase unreachable): try the store password
+          const code = err instanceof ApiError ? err.code : (err as { code?: unknown })?.code;
+          const message = err instanceof Error ? err.message : String(err);
+          console.error(
+            err instanceof ApiError ? "Firebase admin session exchange failed" : "Firebase admin sign-in failed",
+            `code=${typeof code === "string" ? code : "UNKNOWN"}`,
+            `message=${message}`,
+            err,
+          );
+          if (err instanceof ApiError) throw err;
+          setError(staffFirebaseErrorMessage(err));
+          setPassword("");
+          return;
         }
       }
-      try {
-        await apiFetch("/api/admin/auth/login", { body: { login, password } });
-      } catch (err) {
-        if ((firebaseError as { code?: string } | null)?.code === "auth/too-many-requests") throw new Error(staffFirebaseErrorMessage(firebaseError));
-        throw err;
-      }
+      await apiFetch("/api/admin/auth/login", { body: { login, password } });
       finish();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Sign in failed");
       setPassword("");
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function requestPasswordReset() {
+    setError(null);
+    setNotice(null);
+    const email = login.trim();
+    if (!email) {
+      setError("Enter your staff email to request a reset link.");
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setError("Enter a valid email address.");
+      return;
+    }
+    if (!firebase) {
+      setError("Password reset is not configured for this sign-in.");
+      return;
+    }
+
+    setResetting(true);
+    try {
+      await sendStaffPasswordResetEmail(firebase, email);
+      setNotice("If this email is registered, a reset link has been sent.");
+    } catch (err) {
+      const code = (err as { code?: unknown })?.code;
+      console.error("Firebase admin password reset failed", { code: typeof code === "string" ? code : "UNKNOWN" });
+      if (code === "auth/user-not-found") {
+        setNotice("If this email is registered, a reset link has been sent.");
+      } else {
+        setError(staffFirebaseErrorMessage(err));
+      }
+    } finally {
+      setResetting(false);
     }
   }
 
@@ -86,10 +125,14 @@ function SignIn({
         </Field>
         {error && <p id="login-error" role="alert" className="text-sm text-danger">{error}</p>}
         {notice && <p id="login-notice" role="status" className="text-sm text-foreground">{notice}</p>}
-        <Button type="submit" className="w-full" loading={loading}><Lock /> Sign in</Button>
-        <p className="text-center text-xs text-muted-foreground">
-          Need a password reset? Ask a signed-in owner to change it from Admin users.
-        </p>
+        <Button type="submit" className="w-full" loading={loading} disabled={resetting}><Lock /> Sign in</Button>
+        {firebase && (
+          <div className="text-center">
+            <Button type="button" variant="link" loading={resetting} disabled={loading} onClick={requestPasswordReset}>
+              Forgot password?
+            </Button>
+          </div>
+        )}
       </form>
     </Card>
   );
