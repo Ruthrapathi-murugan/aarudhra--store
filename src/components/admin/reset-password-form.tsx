@@ -39,7 +39,7 @@ export function ResetPasswordForm({
         return;
       }
       if (!actionCode) {
-        setError("This reset link is missing or invalid. Request a new reset email.");
+        setError("This email link doesn't contain a reset code. Request a new reset email or contact the store administrator.");
         setChecking(false);
         return;
       }

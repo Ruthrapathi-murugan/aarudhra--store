@@ -6,11 +6,10 @@ import { ResetPasswordForm } from "@/components/admin/reset-password-form";
 export const metadata: Metadata = { title: "Reset password", robots: { index: false, follow: false } };
 export const dynamic = "force-dynamic";
 
-type SearchParams = Promise<{ mode?: string; oobCode?: string }>;
+type SearchParams = Promise<{ oobCode?: string }>;
 
 export default async function ResetPasswordPage({ searchParams }: { searchParams: SearchParams }) {
-  const { mode, oobCode } = await searchParams;
-  const actionCode = mode === "resetPassword" ? oobCode ?? "" : "";
+  const { oobCode } = await searchParams;
 
   return (
     <div className="flex min-h-dvh items-center justify-center bg-[radial-gradient(70%_60%_at_50%_0%,var(--primary-soft)_0%,transparent_70%)] px-4">
@@ -20,7 +19,7 @@ export default async function ResetPasswordPage({ searchParams }: { searchParams
           <h1 className="mt-6 font-display text-2xl font-semibold">Reset your password</h1>
           <p className="mt-1 text-sm text-muted-foreground">Choose a new password for your staff account</p>
         </div>
-        <ResetPasswordForm firebase={getFirebaseWebConfig()} actionCode={actionCode} />
+        <ResetPasswordForm firebase={getFirebaseWebConfig()} actionCode={oobCode ?? ""} />
       </div>
     </div>
   );
