@@ -15,6 +15,7 @@ coverage/
 .env.local
 .env.*.local
 .env.production
+/serviceAccountKey.json
 
 # misc
 .DS_Store
