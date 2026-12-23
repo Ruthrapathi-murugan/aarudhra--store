@@ -5,7 +5,6 @@ import { OtpChallenge } from "@/models/OtpChallenge";
 import { User } from "@/models/User";
 import { AdminUser } from "@/models/AdminUser";
 import { AdminSession } from "@/models/AdminSession";
-import { AdminPasswordResetChallenge } from "@/models/AdminPasswordResetChallenge";
 import { setFirebaseAdminAuthForTests, type FirebaseAdminAuth } from "@/lib/firebase-admin";
 import { verifyPassword } from "@/lib/security/crypto";
 import { POST as verifyRoute } from "@/app/api/auth/otp/verify/route";
@@ -14,9 +13,8 @@ import { GET as meRoute } from "@/app/api/auth/me/route";
 import { POST as createProductRoute } from "@/app/api/admin/products/route";
 import { PATCH as settingsRoute } from "@/app/api/admin/settings/route";
 import { POST as adminLoginRoute } from "@/app/api/admin/auth/login/route";
-import { POST as adminPasswordResetRoute } from "@/app/api/admin/auth/password-reset/route";
-import { POST as confirmAdminPasswordResetRoute } from "@/app/api/admin/auth/password-reset/confirm/route";
-import { adminCookie, customerCookie, makeAdmin, makeCustomer, noParams, request } from "./helpers";
+import { PATCH as adminUpdateRoute } from "@/app/api/admin/admins/[id]/route";
+import { adminCookie, customerCookie, makeAdmin, makeCustomer, noParams, request, withId } from "./helpers";
 
 /** Captures codes instead of sending SMS. */
 function captureProvider() {
@@ -178,164 +176,85 @@ describe("Admin authorization", () => {
     expect(res.status).toBe(401);
   });
 
-  describe("Admin password reset", () => {
-    it("sends a hashed OTP through Resend only for active staff accounts", async () => {
-      const email = "owner@store.test";
-      await makeAdmin("owner", email);
-      const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
-        new Response(JSON.stringify({ id: "email-id" }), { status: 200, headers: { "content-type": "application/json" } }),
-      );
-
-      try {
-        const response = await adminPasswordResetRoute(
-          request("/api/admin/auth/password-reset", { body: { email }, headers: { "x-forwarded-for": "203.0.113.11" } }),
-          noParams,
-        );
-
-        expect(response.status).toBe(200);
-        expect(await response.json()).toEqual({ ok: true });
-        expect(fetchMock).toHaveBeenCalledTimes(1);
-        const [url, options] = fetchMock.mock.calls[0]!;
-        expect(String(url)).toBe("https://api.resend.com/emails");
-        expect(options?.headers).toMatchObject({ Authorization: "Bearer test-resend-api-key" });
-        const message = JSON.parse(String(options?.body));
-        expect(message.to).toEqual([email]);
-        const code = message.text.match(/\b\d{6}\b/)?.[0];
-        expect(code).toMatch(/^\d{6}$/);
-        const challenge = await AdminPasswordResetChallenge.findOne().lean();
-        expect(challenge?.otpHash).toBeTruthy();
-        expect(challenge?.otpHash).not.toContain(code);
-        expect(JSON.stringify(challenge)).not.toContain(`"${code}"`);
-        const cooldownResponse = await adminPasswordResetRoute(
-          request("/api/admin/auth/password-reset", { body: { email }, headers: { "x-forwarded-for": "203.0.113.17" } }),
-          noParams,
-        );
-        expect(cooldownResponse.status).toBe(200);
-        expect(fetchMock).toHaveBeenCalledTimes(1);
-      } finally {
-        fetchMock.mockRestore();
-      }
-    });
-
-    it("returns the same response without sending for unknown or disabled staff accounts", async () => {
-      const disabledEmail = "disabled@store.test";
-      const disabled = await makeAdmin("staff", disabledEmail);
-      await AdminUser.updateOne({ _id: disabled.id }, { $set: { status: "disabled" } });
-      const fetchMock = vi.spyOn(globalThis, "fetch");
-
-      try {
-        const unknown = await adminPasswordResetRoute(
-          request("/api/admin/auth/password-reset", { body: { email: "unknown@store.test" }, headers: { "x-forwarded-for": "203.0.113.12" } }),
-          noParams,
-        );
-        const disabledResponse = await adminPasswordResetRoute(
-          request("/api/admin/auth/password-reset", { body: { email: disabledEmail }, headers: { "x-forwarded-for": "203.0.113.13" } }),
-          noParams,
-        );
-
-        expect(unknown.status).toBe(200);
-        expect(disabledResponse.status).toBe(200);
-        expect(await unknown.json()).toEqual(await disabledResponse.json());
-        expect(fetchMock).not.toHaveBeenCalled();
-      } finally {
-        fetchMock.mockRestore();
-      }
-    });
-
-    it("reports Resend delivery failures instead of showing a sent confirmation", async () => {
-      const email = "owner@store.test";
-      await makeAdmin("owner", email);
-      const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
-        new Response(JSON.stringify({ message: "domain not verified" }), {
-          status: 403,
-          headers: { "content-type": "application/json" },
-        }),
-      );
-
-      try {
-        const response = await adminPasswordResetRoute(
-          request("/api/admin/auth/password-reset", { body: { email }, headers: { "x-forwarded-for": "203.0.113.14" } }),
-          noParams,
-        );
-
-        expect(response.status).toBe(502);
-        expect((await response.json()).error.code).toBe("PASSWORD_RESET_SEND_FAILED");
-        expect((await AdminPasswordResetChallenge.findOne().lean())?.invalidatedAt).toBeTruthy();
-      } finally {
-        fetchMock.mockRestore();
-      }
-    });
-
-    it("updates both password stores and revokes all admin sessions after code verification", async () => {
-      const email = "owner@store.test";
+  describe("Admin password changes", () => {
+    it("allows an owner to update Firebase and MongoDB passwords and revoke sessions", async () => {
+      const email = "staff@store.test";
       const oldPassword = "Correct-Horse-9-Battery";
       const newPassword = "Brand-New-Correct-27";
-      const admin = await makeAdmin("owner", email, oldPassword);
+      const staff = await makeAdmin("staff", email, oldPassword);
+      const owner = await makeAdmin("owner", "owner@store.test");
+      const manager = await makeAdmin("manager", "manager@store.test");
+      const staffCookie = await adminCookie(staff.id);
+      const ownerCookie = await adminCookie(owner.id);
+      const managerCookie = await adminCookie(manager.id);
       const firebaseAuth: FirebaseAdminAuth = {
-        getUserByEmail: vi.fn(async (requestedEmail) => ({ uid: "firebase-owner", email: requestedEmail })),
+        getUserByEmail: vi.fn(async (requestedEmail) => ({ uid: "firebase-staff", email: requestedEmail })),
         updateUser: vi.fn(async () => ({})),
         revokeRefreshTokens: vi.fn(async () => undefined),
       };
       setFirebaseAdminAuthForTests(firebaseAuth);
-      const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
-        const message = JSON.parse(String(init?.body));
-        const code = message.text.match(/\b\d{6}\b/)?.[0];
-        return new Response(JSON.stringify({ id: "email-id", code }), { status: 200 });
-      });
 
-      try {
-        const requestResponse = await adminPasswordResetRoute(
-          request("/api/admin/auth/password-reset", { body: { email }, headers: { "x-forwarded-for": "203.0.113.18" } }),
-          noParams,
-        );
-        expect(requestResponse.status).toBe(200);
-        const emailMessage = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
-        const otp = emailMessage.text.match(/\b\d{6}\b/)?.[0] as string;
-        await adminCookie(admin.id);
+      const denied = await adminUpdateRoute(
+        request(`/api/admin/admins/${staff.id}`, { method: "PATCH", body: { password: newPassword }, cookie: managerCookie }),
+        withId(staff.id),
+      );
+      expect(denied.status).toBe(403);
+      expect(firebaseAuth.updateUser).not.toHaveBeenCalled();
 
-        const response = await confirmAdminPasswordResetRoute(
-          request("/api/admin/auth/password-reset/confirm", {
-            body: { email, code: otp, password: newPassword },
-            headers: { "x-forwarded-for": "203.0.113.19" },
-          }),
-          noParams,
-        );
+      const response = await adminUpdateRoute(
+        request(`/api/admin/admins/${staff.id}`, { method: "PATCH", body: { password: newPassword }, cookie: ownerCookie }),
+        withId(staff.id),
+      );
 
-        expect(response.status).toBe(200);
-        expect(firebaseAuth.getUserByEmail).toHaveBeenCalledWith(email);
-        expect(firebaseAuth.updateUser).toHaveBeenCalledWith("firebase-owner", { password: newPassword });
-        expect(firebaseAuth.revokeRefreshTokens).toHaveBeenCalledWith("firebase-owner");
-        const storedAdmin = await AdminUser.findById(admin.id).select("+passwordHash");
-        expect(await verifyPassword(newPassword, storedAdmin!.passwordHash)).toBe(true);
-        expect(await verifyPassword(oldPassword, storedAdmin!.passwordHash)).toBe(false);
-        expect(await AdminSession.countDocuments({ adminId: admin.id })).toBe(0);
-        expect((await AdminPasswordResetChallenge.findOne().lean())?.consumedAt).toBeTruthy();
-
-        const reused = await confirmAdminPasswordResetRoute(
-          request("/api/admin/auth/password-reset/confirm", {
-            body: { email, code: otp, password: newPassword },
-            headers: { "x-forwarded-for": "203.0.113.23" },
-          }),
-          noParams,
-        );
-        expect(reused.status).toBe(400);
-        expect((await reused.json()).error.code).toBe("OTP_EXPIRED");
-      } finally {
-        fetchMock.mockRestore();
-      }
+      expect(response.status).toBe(200);
+      expect(firebaseAuth.getUserByEmail).toHaveBeenCalledWith(email);
+      expect(firebaseAuth.updateUser).toHaveBeenCalledWith("firebase-staff", { password: newPassword });
+      expect(firebaseAuth.revokeRefreshTokens).toHaveBeenCalledWith("firebase-staff");
+      const storedStaff = await AdminUser.findById(staff.id).select("+passwordHash");
+      expect(await verifyPassword(newPassword, storedStaff!.passwordHash)).toBe(true);
+      expect(await verifyPassword(oldPassword, storedStaff!.passwordHash)).toBe(false);
+      expect(await AdminSession.countDocuments({ adminId: staff.id })).toBe(0);
+      expect(await AdminSession.countDocuments({ adminId: owner.id })).toBe(1);
+      expect(staffCookie).toContain("aas_admin=");
     });
 
-    it("counts incorrect codes and does not consume a challenge when Firebase fails", async () => {
-      const email = "owner@store.test";
+    it("does not change MongoDB when the matching Firebase account is missing", async () => {
+      const email = "missing-firebase@store.test";
       const oldPassword = "Correct-Horse-9-Battery";
-      const admin = await makeAdmin("owner", email, oldPassword);
-      const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
-        const message = JSON.parse(String(init?.body));
-        const otp = message.text.match(/\b\d{6}\b/)?.[0];
-        return new Response(JSON.stringify({ id: "email-id", otp }), { status: 200 });
-      });
+      const staff = await makeAdmin("staff", email, oldPassword);
+      const owner = await makeAdmin("owner", "owner@store.test");
       const firebaseAuth: FirebaseAdminAuth = {
-        getUserByEmail: vi.fn(async (requestedEmail) => ({ uid: "firebase-owner", email: requestedEmail })),
+        getUserByEmail: vi.fn(async () => {
+          throw Object.assign(new Error("User not found"), { code: "auth/user-not-found" });
+        }),
+        updateUser: vi.fn(async () => ({})),
+        revokeRefreshTokens: vi.fn(async () => undefined),
+      };
+      setFirebaseAdminAuthForTests(firebaseAuth);
+
+      const response = await adminUpdateRoute(
+        request(`/api/admin/admins/${staff.id}`, {
+          method: "PATCH",
+          body: { password: "Brand-New-Correct-27" },
+          cookie: await adminCookie(owner.id),
+        }),
+        withId(staff.id),
+      );
+
+      expect(response.status).toBe(409);
+      expect((await response.json()).error.code).toBe("FIREBASE_ACCOUNT_NOT_FOUND");
+      expect(firebaseAuth.updateUser).not.toHaveBeenCalled();
+      const storedStaff = await AdminUser.findById(staff.id).select("+passwordHash");
+      expect(await verifyPassword(oldPassword, storedStaff!.passwordHash)).toBe(true);
+    });
+
+    it("leaves the MongoDB password unchanged when Firebase rejects the new password", async () => {
+      const email = "staff@store.test";
+      const oldPassword = "Correct-Horse-9-Battery";
+      const staff = await makeAdmin("staff", email, oldPassword);
+      const owner = await makeAdmin("owner", "owner@store.test");
+      const firebaseAuth: FirebaseAdminAuth = {
+        getUserByEmail: vi.fn(async (requestedEmail) => ({ uid: "firebase-staff", email: requestedEmail })),
         updateUser: vi.fn(async () => {
           throw Object.assign(new Error("Firebase unavailable"), { code: "auth/internal-error" });
         }),
@@ -343,100 +262,19 @@ describe("Admin authorization", () => {
       };
       setFirebaseAdminAuthForTests(firebaseAuth);
 
-      try {
-        await adminPasswordResetRoute(
-          request("/api/admin/auth/password-reset", { body: { email }, headers: { "x-forwarded-for": "203.0.113.20" } }),
-          noParams,
-        );
-        const message = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
-        const otp = message.text.match(/\b\d{6}\b/)?.[0] as string;
-        const wrongCode = otp === "000000" ? "111111" : "000000";
-        const wrong = await confirmAdminPasswordResetRoute(
-          request("/api/admin/auth/password-reset/confirm", {
-            body: { email, code: wrongCode, password: "Brand-New-Correct-27" },
-            headers: { "x-forwarded-for": "203.0.113.21" },
-          }),
-          noParams,
-        );
-        expect(wrong.status).toBe(400);
-        expect((await wrong.json()).error.code).toBe("OTP_INCORRECT");
-        expect((await AdminPasswordResetChallenge.findOne().lean())?.attemptCount).toBe(1);
+      const response = await adminUpdateRoute(
+        request(`/api/admin/admins/${staff.id}`, {
+          method: "PATCH",
+          body: { password: "Brand-New-Correct-27" },
+          cookie: await adminCookie(owner.id),
+        }),
+        withId(staff.id),
+      );
 
-        const failed = await confirmAdminPasswordResetRoute(
-          request("/api/admin/auth/password-reset/confirm", {
-            body: { email, code: otp, password: "Brand-New-Correct-27" },
-            headers: { "x-forwarded-for": "203.0.113.22" },
-          }),
-          noParams,
-        );
-        expect(failed.status).toBe(502);
-        const challenge = await AdminPasswordResetChallenge.findOne().lean();
-        expect(challenge?.consumedAt).toBeUndefined();
-        expect(challenge?.processingAt).toBeUndefined();
-        const storedAdmin = await AdminUser.findById(admin.id).select("+passwordHash");
-        expect(await verifyPassword(oldPassword, storedAdmin!.passwordHash)).toBe(true);
-      } finally {
-        fetchMock.mockRestore();
-      }
-    });
-
-    it("expires reset codes and locks them after five incorrect attempts", async () => {
-      const email = "owner@store.test";
-      await makeAdmin("owner", email);
-      const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
-        const message = JSON.parse(String(init?.body));
-        const otp = message.text.match(/\b\d{6}\b/)?.[0];
-        return new Response(JSON.stringify({ id: "email-id", otp }), { status: 200 });
-      });
-
-      try {
-        await adminPasswordResetRoute(
-          request("/api/admin/auth/password-reset", { body: { email }, headers: { "x-forwarded-for": "203.0.113.24" } }),
-          noParams,
-        );
-        const message = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
-        const otp = message.text.match(/\b\d{6}\b/)?.[0] as string;
-        await AdminPasswordResetChallenge.updateOne({}, { $set: { expiresAt: new Date(Date.now() - 1000) } });
-        const expired = await confirmAdminPasswordResetRoute(
-          request("/api/admin/auth/password-reset/confirm", {
-            body: { email, code: otp, password: "Brand-New-Correct-27" },
-            headers: { "x-forwarded-for": "203.0.113.25" },
-          }),
-          noParams,
-        );
-        expect(expired.status).toBe(400);
-        expect((await expired.json()).error.code).toBe("OTP_EXPIRED");
-
-        const resend = await adminPasswordResetRoute(
-          request("/api/admin/auth/password-reset", { body: { email }, headers: { "x-forwarded-for": "203.0.113.26" } }),
-          noParams,
-        );
-        expect(resend.status).toBe(200);
-        const latestMessage = JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body));
-        const latestOtp = latestMessage.text.match(/\b\d{6}\b/)?.[0] as string;
-        const wrongCode = latestOtp === "000000" ? "111111" : "000000";
-
-        for (let attempt = 0; attempt < 5; attempt++) {
-          const response = await confirmAdminPasswordResetRoute(
-            request("/api/admin/auth/password-reset/confirm", {
-              body: { email, code: wrongCode, password: "Brand-New-Correct-27" },
-              headers: { "x-forwarded-for": `203.0.113.${30 + attempt}` },
-            }),
-            noParams,
-          );
-          expect(response.status).toBe(attempt === 4 ? 429 : 400);
-        }
-        const locked = await confirmAdminPasswordResetRoute(
-          request("/api/admin/auth/password-reset/confirm", {
-            body: { email, code: latestOtp, password: "Brand-New-Correct-27" },
-            headers: { "x-forwarded-for": "203.0.113.35" },
-          }),
-          noParams,
-        );
-        expect((await locked.json()).error.code).toBe("OTP_EXPIRED");
-      } finally {
-        fetchMock.mockRestore();
-      }
+      expect(response.status).toBe(502);
+      expect((await response.json()).error.code).toBe("FIREBASE_PASSWORD_UPDATE_FAILED");
+      const storedStaff = await AdminUser.findById(staff.id).select("+passwordHash");
+      expect(await verifyPassword(oldPassword, storedStaff!.passwordHash)).toBe(true);
     });
   });
 

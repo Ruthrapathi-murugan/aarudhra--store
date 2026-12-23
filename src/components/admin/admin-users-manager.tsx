@@ -31,6 +31,7 @@ export function AdminUsersManager({ admins, meId }: { admins: Row[]; meId: strin
   const [errors, setErrors] = React.useState<Record<string, string>>({});
   const [resetFor, setResetFor] = React.useState<Row | null>(null);
   const [newPassword, setNewPassword] = React.useState("");
+  const [confirmNewPassword, setConfirmNewPassword] = React.useState("");
   const [busy, setBusy] = React.useState(false);
 
   async function create() {
@@ -52,6 +53,7 @@ export function AdminUsersManager({ admins, meId }: { admins: Row[]; meId: strin
   }
 
   async function update(id: string, body: Record<string, unknown>, msg: string) {
+    setBusy(true);
     try {
       await apiFetch(`/api/admin/admins/${id}`, { method: "PATCH", body });
       toast.success(msg);
@@ -60,6 +62,8 @@ export function AdminUsersManager({ admins, meId }: { admins: Row[]; meId: strin
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Update failed");
       return false;
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -85,14 +89,24 @@ export function AdminUsersManager({ admins, meId }: { admins: Row[]; meId: strin
                   </Td>
                   <Td className="text-xs text-muted-foreground">{a.lastLoginAt ? formatDateTime(a.lastLoginAt) : "Never"}</Td>
                   <Td className="text-right">
-                    {a.id !== meId && (
-                      <div className="flex justify-end gap-1.5">
-                        <Button size="sm" variant="ghost" onClick={() => { setResetFor(a); setNewPassword(""); }}><KeyRound /> Password</Button>
+                    <div className="flex justify-end gap-1.5">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => {
+                          setResetFor(a);
+                          setNewPassword("");
+                          setConfirmNewPassword("");
+                        }}
+                      >
+                        <KeyRound /> Password
+                      </Button>
+                      {a.id !== meId && (
                         <Button size="sm" variant={a.status === "active" ? "danger-outline" : "outline"} onClick={() => void update(a.id, { status: a.status === "active" ? "disabled" : "active" }, a.status === "active" ? "Account disabled" : "Account enabled")}>
                           {a.status === "active" ? "Disable" : "Enable"}
                         </Button>
-                      </div>
-                    )}
+                      )}
+                    </div>
                   </Td>
                 </tr>
               ))}
@@ -131,13 +145,36 @@ export function AdminUsersManager({ admins, meId }: { admins: Row[]; meId: strin
 
       <Dialog open={resetFor !== null} onOpenChange={(o) => !o && setResetFor(null)}>
         <DialogContent>
-          <DialogHeader><DialogTitle>Set a new password</DialogTitle><DialogDescription>{resetFor?.name} will be signed out everywhere.</DialogDescription></DialogHeader>
+          <DialogHeader>
+            <DialogTitle>Set a new password</DialogTitle>
+            <DialogDescription>
+              Set a password for {resetFor?.email}. It will update Firebase and the store, and sign this account out everywhere.
+            </DialogDescription>
+          </DialogHeader>
           <Field id="r-pass" label="New password" hint="At least 12 characters with upper- and lower-case letters and a number">
-            <Input id="r-pass" type="password" autoComplete="new-password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} />
+            <Input id="r-pass" type="password" autoComplete="new-password" minLength={12} value={newPassword} onChange={(e) => setNewPassword(e.target.value)} />
+          </Field>
+          <Field id="r-confirm-pass" label="Confirm new password">
+            <Input
+              id="r-confirm-pass"
+              type="password"
+              autoComplete="new-password"
+              minLength={12}
+              value={confirmNewPassword}
+              onChange={(e) => setConfirmNewPassword(e.target.value)}
+            />
           </Field>
           <DialogFooter>
             <Button variant="outline" onClick={() => setResetFor(null)}>Cancel</Button>
-            <Button onClick={async () => { if (resetFor && (await update(resetFor.id, { password: newPassword }, "Password updated"))) setResetFor(null); }}>Save password</Button>
+            <Button
+              loading={busy}
+              disabled={newPassword.length < 12 || newPassword !== confirmNewPassword}
+              onClick={async () => {
+                if (resetFor && (await update(resetFor.id, { password: newPassword }, "Firebase and store passwords updated — account signed out"))) setResetFor(null);
+              }}
+            >
+              Save password
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

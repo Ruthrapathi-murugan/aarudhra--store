@@ -41,8 +41,7 @@ export function middleware(req: NextRequest) {
     return NextResponse.next();
   }
 
-  const publicAdminPage = pathname.startsWith("/admin/login") || pathname === "/admin/forgot-password";
-  if (pathname.startsWith("/admin") && !publicAdminPage && !req.cookies.has(ADMIN_COOKIE)) {
+  if (pathname.startsWith("/admin") && !pathname.startsWith("/admin/login") && !req.cookies.has(ADMIN_COOKIE)) {
     const url = req.nextUrl.clone();
     url.pathname = "/admin/login";
     url.search = `?next=${encodeURIComponent(pathname + search)}`;

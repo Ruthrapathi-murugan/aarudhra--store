@@ -2,7 +2,6 @@ export * from "./User";
 export * from "./Session";
 export * from "./AdminUser";
 export * from "./AdminSession";
-export * from "./AdminPasswordResetChallenge";
 export * from "./Category";
 export * from "./Product";
 export * from "./Order";

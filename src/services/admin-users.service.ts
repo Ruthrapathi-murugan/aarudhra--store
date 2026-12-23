@@ -1,10 +1,9 @@
 import "server-only";
 import { Types } from "mongoose";
 import { connectDB } from "@/lib/mongodb";
-import { AppError, badRequest, conflict, forbidden, notFound, serviceUnavailable } from "@/lib/errors";
-import { getEnv } from "@/lib/env";
+import { AppError, badRequest, conflict, forbidden, notFound } from "@/lib/errors";
 import { logger } from "@/lib/logger";
-import { hashPassword, hmacHash, randomNumericCode, safeEqual, verifyPassword } from "@/lib/security/crypto";
+import { hashPassword, verifyPassword } from "@/lib/security/crypto";
 import { enforceRateLimit } from "@/lib/security/rate-limit";
 import { verifyFirebaseStaffToken } from "@/lib/firebase-verify";
 import { getFirebaseAdminAuth } from "@/lib/firebase-admin";
@@ -12,7 +11,6 @@ import type { CurrentAdmin } from "@/lib/auth/admin-session";
 import { revokeAdminSessions } from "@/lib/auth/admin-session";
 import { assignableRoles, type StaffRole } from "@/lib/permissions";
 import { AdminUser } from "@/models/AdminUser";
-import { AdminPasswordResetChallenge } from "@/models/AdminPasswordResetChallenge";
 import { audit } from "./audit.service";
 
 const MAX_FAILED = 5;
@@ -63,7 +61,7 @@ export async function authenticateAdmin(login: string, password: string, ip: str
 /**
  * Sign-in with the staff member's Firebase email/password account. Firebase checks the
  * password; the store matches the verified email to an active staff account, which still
- * decides the role. Password recovery synchronizes both Firebase and the store.
+ * decides the role. Owner-managed password changes update both Firebase and the store.
  */
 export async function authenticateAdminWithFirebase(idToken: string, ip: string) {
   await connectDB();
@@ -77,199 +75,6 @@ export async function authenticateAdminWithFirebase(idToken: string, ip: string)
   await AdminUser.updateOne({ _id: admin._id }, { $set: { failedLoginCount: 0, lastLoginAt: new Date() }, $unset: { lockedUntil: 1 } });
   await audit({ id: String(admin._id), name: admin.name, role: admin.role as StaffRole, ip }, "admin.login", "admin", admin._id, { method: "firebase" });
   return admin;
-}
-
-const RESET_CODE_TTL_MS = 10 * 60_000;
-const RESET_RESEND_COOLDOWN_MS = 60_000;
-const RESET_MAX_ATTEMPTS = 5;
-
-function requireAdminPasswordResetConfig() {
-  const env = getEnv();
-  if (
-    !env.RESEND_API_KEY ||
-    !env.RESEND_FROM_EMAIL ||
-    !env.NEXT_PUBLIC_FIREBASE_PROJECT_ID ||
-    !env.FIREBASE_ADMIN_CLIENT_EMAIL ||
-    !env.FIREBASE_ADMIN_PRIVATE_KEY
-  ) {
-    throw serviceUnavailable("Admin password recovery is not configured for this store.");
-  }
-  return env;
-}
-
-function resetCodeHash(adminId: string, code: string) {
-  return hmacHash(`admin-password-reset:${adminId}:${code}`, getEnv().AUTH_SECRET);
-}
-
-async function sendAdminResetCode(to: string, code: string) {
-  const env = requireAdminPasswordResetConfig();
-  let response: Response;
-  try {
-    response = await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${env.RESEND_API_KEY}`,
-        "Content-Type": "application/json",
-      },
-      signal: AbortSignal.timeout(10_000),
-      body: JSON.stringify({
-        from: env.RESEND_FROM_EMAIL,
-        to: [to],
-        subject: `${env.NEXT_PUBLIC_STORE_NAME} admin password reset code`,
-        text: `Your admin password reset code is ${code}. It expires in 10 minutes. If you did not request this, ignore this email.`,
-        html: `<p>Your admin password reset code is:</p><p style="font-size:24px;font-weight:700;letter-spacing:5px">${code}</p><p>It expires in 10 minutes. If you did not request this, ignore this email.</p>`,
-      }),
-    });
-  } catch (err) {
-    logger.error("Resend admin password reset request failed", { errorName: err instanceof Error ? err.name : "UnknownError" });
-    throw new AppError(502, "PASSWORD_RESET_SEND_FAILED", "We couldn't send the reset code. Please try again later.");
-  }
-
-  if (!response.ok) {
-    logger.error("Resend admin password reset request failed", { httpStatus: response.status });
-    throw new AppError(502, "PASSWORD_RESET_SEND_FAILED", "We couldn't send the reset code. Please try again later.");
-  }
-}
-
-/** Sends an OTP only for an active staff account; callers always return a generic response. */
-export async function requestAdminPasswordReset(email: string, ip: string) {
-  const env = requireAdminPasswordResetConfig();
-  await connectDB();
-
-  const normalizedEmail = email.trim().toLowerCase();
-  await enforceRateLimit(
-    `admin-password-reset:email:${hmacHash(normalizedEmail, env.AUTH_SECRET)}`,
-    5,
-    60 * 60,
-    "Too many reset requests. Please try again later.",
-  );
-
-  const admin = await AdminUser.findOne({ email: normalizedEmail, status: "active" }).select("email").lean();
-  if (!admin) return;
-
-  const now = new Date();
-  const pending = await AdminPasswordResetChallenge.findOne({
-    adminId: admin._id,
-    consumedAt: { $exists: false },
-    invalidatedAt: { $exists: false },
-    expiresAt: { $gt: now },
-  })
-    .sort({ createdAt: -1 })
-    .lean();
-  if (pending && pending.resendAfter > now) return;
-
-  await AdminPasswordResetChallenge.updateMany(
-    { adminId: admin._id, consumedAt: { $exists: false }, invalidatedAt: { $exists: false } },
-    { $set: { invalidatedAt: now } },
-  );
-
-  const code = randomNumericCode();
-  const challenge = await AdminPasswordResetChallenge.create({
-    adminId: admin._id,
-    otpHash: resetCodeHash(String(admin._id), code),
-    attemptCount: 0,
-    maxAttempts: RESET_MAX_ATTEMPTS,
-    expiresAt: new Date(now.getTime() + RESET_CODE_TTL_MS),
-    resendAfter: new Date(now.getTime() + RESET_RESEND_COOLDOWN_MS),
-    ip,
-  });
-
-  try {
-    await sendAdminResetCode(admin.email, code);
-  } catch (err) {
-    await AdminPasswordResetChallenge.updateOne({ _id: challenge._id }, { $set: { invalidatedAt: new Date() } });
-    throw err;
-  }
-}
-
-/** Verifies an emailed OTP, updates Firebase and MongoDB, then invalidates all sessions. */
-export async function confirmAdminPasswordReset(input: { email: string; code: string; password: string }) {
-  requireAdminPasswordResetConfig();
-  await connectDB();
-
-  const admin = await AdminUser.findOne({ email: input.email.trim().toLowerCase(), status: "active" }).select("+passwordHash");
-  if (!admin) throw new AppError(400, "OTP_EXPIRED", "This reset code is invalid or expired. Request a new code.");
-
-  const now = new Date();
-  const candidate = await AdminPasswordResetChallenge.findOne({
-    adminId: admin._id,
-    consumedAt: { $exists: false },
-    invalidatedAt: { $exists: false },
-    expiresAt: { $gt: now },
-  })
-    .sort({ createdAt: -1 });
-  if (!candidate) throw new AppError(400, "OTP_EXPIRED", "This reset code is invalid or expired. Request a new code.");
-  if (candidate.processingAt) throw new AppError(409, "RESET_IN_PROGRESS", "A reset is already in progress. Please try again shortly.");
-
-  const matches = safeEqual(candidate.otpHash, resetCodeHash(String(admin._id), input.code));
-  const claimChanges = matches
-    ? { $inc: { attemptCount: 1 }, $set: { processingAt: now } }
-    : {
-        $inc: { attemptCount: 1 },
-        ...(candidate.attemptCount + 1 >= candidate.maxAttempts ? { $set: { invalidatedAt: now } } : {}),
-      };
-  const claimed = await AdminPasswordResetChallenge.findOneAndUpdate(
-    {
-      _id: candidate._id,
-      attemptCount: candidate.attemptCount,
-      consumedAt: { $exists: false },
-      invalidatedAt: { $exists: false },
-      processingAt: { $exists: false },
-      expiresAt: { $gt: now },
-    },
-    claimChanges,
-    { new: true },
-  );
-  if (!claimed) throw new AppError(409, "RESET_IN_PROGRESS", "This reset code is already being used. Please try again shortly.");
-
-  if (!matches) {
-    const attemptsRemaining = Math.max(0, candidate.maxAttempts - claimed.attemptCount);
-    throw new AppError(
-      attemptsRemaining === 0 ? 429 : 400,
-      attemptsRemaining === 0 ? "RATE_LIMITED" : "OTP_INCORRECT",
-      attemptsRemaining === 0 ? "Too many incorrect codes. Request a new code." : "The code is incorrect.",
-      { attemptsRemaining },
-    );
-  }
-
-  try {
-    const newPasswordHash = await hashPassword(input.password);
-    const firebaseAuth = getFirebaseAdminAuth();
-    const firebaseUser = await firebaseAuth.getUserByEmail(admin.email);
-    await firebaseAuth.updateUser(firebaseUser.uid, { password: input.password });
-    await firebaseAuth.revokeRefreshTokens(firebaseUser.uid);
-
-    const updated = await AdminUser.updateOne(
-      { _id: admin._id, status: "active" },
-      {
-        $set: { passwordHash: newPasswordHash, passwordChangedAt: new Date(), failedLoginCount: 0 },
-        $unset: { lockedUntil: 1 },
-      },
-    );
-    if (updated.modifiedCount !== 1) throw new AppError(409, "ADMIN_CHANGED", "The staff account changed during reset. Please request a new code.");
-
-    await revokeAdminSessions(admin._id);
-    await audit(null, "admin.password_reset", "admin", admin._id, { method: "email_otp" });
-
-    const consumed = await AdminPasswordResetChallenge.updateOne(
-      { _id: claimed._id, processingAt: claimed.processingAt },
-      { $set: { consumedAt: new Date() }, $unset: { processingAt: 1 } },
-    );
-    if (consumed.modifiedCount !== 1) throw new AppError(409, "RESET_IN_PROGRESS", "The reset could not be completed. Please try the code again.");
-  } catch (err) {
-    try {
-      await AdminPasswordResetChallenge.updateOne({ _id: claimed._id, processingAt: claimed.processingAt }, { $unset: { processingAt: 1 } });
-    } catch (releaseError) {
-      logger.error("Could not release admin password reset challenge", {
-        challengeId: String(claimed._id),
-        errorName: releaseError instanceof Error ? releaseError.name : "UnknownError",
-      });
-    }
-    if (err instanceof AppError) throw err;
-    const code = (err as { code?: string })?.code;
-    logger.error("Admin password reset did not complete", { providerCode: typeof code === "string" ? code : "UNKNOWN" });
-    throw new AppError(502, "PASSWORD_RESET_FAILED", "We couldn't finish resetting your password. Try the same code again or contact the store owner.");
-  }
 }
 
 export async function listAdmins() {
@@ -304,6 +109,7 @@ export async function updateAdminUser(
   await connectDB();
   const target = await AdminUser.findById(id);
   if (!target) throw notFound("Staff account not found.");
+  if (input.password && actor.role !== "owner") throw forbidden("Only an owner can change a staff password.");
   if (String(target._id) === actor.id && (input.role || input.status === "disabled")) {
     throw badRequest("You can't change your own role or disable your own account.");
   }
@@ -317,15 +123,63 @@ export async function updateAdminUser(
     }
   }
   const changes: Record<string, unknown> = {};
+  let firebaseAuth: ReturnType<typeof getFirebaseAdminAuth> | undefined;
+  let firebaseUid: string | undefined;
   if (input.role) target.role = changes.role = input.role;
   if (input.status) target.status = changes.status = input.status;
   if (input.password) {
-    target.passwordHash = await hashPassword(input.password);
+    const passwordHash = await hashPassword(input.password);
+    firebaseAuth = getFirebaseAdminAuth();
+    let firebaseUser: Awaited<ReturnType<typeof firebaseAuth.getUserByEmail>>;
+    try {
+      firebaseUser = await firebaseAuth.getUserByEmail(target.email);
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      if (code === "auth/user-not-found") {
+        throw new AppError(409, "FIREBASE_ACCOUNT_NOT_FOUND", "Create the matching Firebase account before changing this password.");
+      }
+      logger.error("Could not find the staff member's Firebase account", { providerCode: typeof code === "string" ? code : "UNKNOWN" });
+      throw new AppError(502, "FIREBASE_PASSWORD_UPDATE_FAILED", "We couldn't verify the Firebase account. No password was changed.");
+    }
+
+    try {
+      await firebaseAuth.updateUser(firebaseUser.uid, { password: input.password });
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      logger.error("Firebase staff password update failed", { providerCode: typeof code === "string" ? code : "UNKNOWN" });
+      throw new AppError(502, "FIREBASE_PASSWORD_UPDATE_FAILED", "Firebase couldn't update this password. The store password was not changed.");
+    }
+    firebaseUid = firebaseUser.uid;
+    target.passwordHash = passwordHash;
     target.passwordChangedAt = new Date();
     changes.password = "changed";
   }
-  await target.save();
+  try {
+    await target.save();
+  } catch (err) {
+    if (firebaseUid) {
+      logger.error("MongoDB password update failed after Firebase password changed", {
+        adminId: String(target._id),
+        errorName: err instanceof Error ? err.name : "UnknownError",
+      });
+      throw new AppError(502, "PASSWORD_SYNC_FAILED", "Firebase was updated, but the store password wasn't. Retry the same password or contact an owner.");
+    }
+    throw err;
+  }
+  let firebaseSessionsNotRevoked = false;
+  if (firebaseAuth && firebaseUid) {
+    try {
+      await firebaseAuth.revokeRefreshTokens(firebaseUid);
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      logger.error("Firebase sessions could not be revoked after password update", { providerCode: typeof code === "string" ? code : "UNKNOWN" });
+      firebaseSessionsNotRevoked = true;
+    }
+  }
   if (input.status === "disabled" || input.password || input.role) await revokeAdminSessions(target._id);
   await audit(actor, "admin.update", "admin", target._id, changes);
+  if (firebaseSessionsNotRevoked) {
+    throw new AppError(502, "PASSWORD_SESSION_REVOCATION_FAILED", "Both passwords were updated, but Firebase sessions couldn't be revoked. Retry the password change.");
+  }
   return target;
 }

@@ -277,12 +277,6 @@ export const adminUpdateSchema = z.object({
   status: z.enum(["active", "disabled"]).optional(),
   password: passwordSchema.optional(),
 });
-export const adminPasswordResetRequestSchema = z.object({ email: z.string().trim().toLowerCase().email().max(200) });
-export const adminPasswordResetConfirmSchema = z.object({
-  email: z.string().trim().toLowerCase().email().max(200),
-  code: z.string().trim().regex(/^\d{6}$/, "Enter the 6-digit code"),
-  password: passwordSchema,
-});
 
 export const customerAdminUpdateSchema = z.object({
   name: trimmed(100).optional(),

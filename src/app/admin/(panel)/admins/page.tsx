@@ -11,7 +11,7 @@ export default async function AdminsPage() {
   const admins = await listAdmins();
   return (
     <div>
-      <PageHeader title="Admin users" description="Staff accounts and their roles. Customers can never access the dashboard." />
+      <PageHeader title="Admin users" description="Manage staff roles and passwords. Password changes sync Firebase and the store; customers cannot access this dashboard." />
       <AdminUsersManager
         meId={me.id}
         admins={admins.map((a) => ({

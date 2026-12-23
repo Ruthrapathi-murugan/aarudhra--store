@@ -20,7 +20,7 @@ export function getFirebaseAdminAuth(): FirebaseAdminAuth {
 
   const env = getEnv();
   if (!env.NEXT_PUBLIC_FIREBASE_PROJECT_ID || !env.FIREBASE_ADMIN_CLIENT_EMAIL || !env.FIREBASE_ADMIN_PRIVATE_KEY) {
-    throw new ConfigurationError("Admin password recovery requires Firebase Admin credentials and the Firebase project ID.");
+    throw new ConfigurationError("Owner-managed password changes require Firebase Admin credentials and the Firebase project ID.");
   }
 
   const appName = "admin-password-recovery";

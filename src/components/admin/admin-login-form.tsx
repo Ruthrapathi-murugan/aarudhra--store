@@ -1,7 +1,6 @@
 "use client";
 
 import * as React from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Lock } from "lucide-react";
 import { apiFetch, ApiError } from "@/lib/client-api";
@@ -88,11 +87,9 @@ function SignIn({
         {error && <p id="login-error" role="alert" className="text-sm text-danger">{error}</p>}
         {notice && <p id="login-notice" role="status" className="text-sm text-foreground">{notice}</p>}
         <Button type="submit" className="w-full" loading={loading}><Lock /> Sign in</Button>
-        <div className="text-center">
-          <Button asChild variant="link">
-            <Link href={{ pathname: "/admin/forgot-password", query: login.includes("@") ? { email: login.trim() } : {} }}>Forgot password?</Link>
-          </Button>
-        </div>
+        <p className="text-center text-xs text-muted-foreground">
+          Need a password reset? Ask a signed-in owner to change it from Admin users.
+        </p>
       </form>
     </Card>
   );
